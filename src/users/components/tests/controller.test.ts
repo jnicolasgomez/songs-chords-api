@@ -247,3 +247,82 @@ describe("getByUid", () => {
     });
   });
 });
+
+describe("onboard and notification preferences", () => {
+  test("onboard saves locale, records signup opt-in consent, and triggers welcome sender", async () => {
+    const store = makeMockStore([{ uid: "u1", roles: ["guitarist"] }]);
+    const maybeSendWelcomeEmail = jest.fn(async () => true);
+    const controller = controllerFactory(store, { maybeSendWelcomeEmail });
+
+    const res = await controller.onboard("u1", {
+      locale: "en",
+      productUpdatesOptIn: true,
+    });
+
+    expect(res).toEqual({
+      welcomeSent: true,
+      locale: "en",
+      notifications: { product_updates: true, activity: true },
+    });
+    expect(maybeSendWelcomeEmail).toHaveBeenCalledWith("u1", "en");
+
+    const saved = store._data.get("u1")!;
+    expect(saved.roles).toEqual(["guitarist"]);
+    expect(saved.consent?.source).toBe("signup");
+    expect(saved.consent?.product_updates_at).toBeGreaterThan(0);
+  });
+
+  test("subsequent onboard without productUpdatesOptIn preserves existing preferences", async () => {
+    const store = makeMockStore([
+      {
+        uid: "u1",
+        roles: [],
+        locale: "es",
+        notifications: { product_updates: true, activity: false },
+      },
+    ]);
+    const controller = controllerFactory(store, {
+      maybeSendWelcomeEmail: async () => false,
+    });
+
+    const res = await controller.onboard("u1", { locale: "en" });
+    expect(res.locale).toBe("en");
+    expect(res.notifications).toEqual({ product_updates: true, activity: false });
+  });
+
+  test("getNotifications returns defaults when profile has none", async () => {
+    const controller = controllerFactory(makeMockStore());
+    await expect(controller.getNotifications("u-none")).resolves.toEqual({
+      locale: "es",
+      notifications: { product_updates: false, activity: true },
+      emailSuppressed: null,
+    });
+  });
+
+  test("updateNotifications updates individual toggles and records settings consent", async () => {
+    const store = makeMockStore();
+    const controller = controllerFactory(store);
+
+    const updated = await controller.updateNotifications("u1", {
+      locale: "en",
+      product_updates: true,
+      activity: false,
+    });
+
+    expect(updated).toEqual({
+      locale: "en",
+      notifications: { product_updates: true, activity: false },
+    });
+    expect(store._data.get("u1")?.consent?.source).toBe("settings");
+  });
+
+  test("rejects invalid locale or non-boolean notification flags with 400", async () => {
+    const controller = controllerFactory(makeMockStore());
+    await expect(
+      controller.onboard("u1", { locale: "fr" }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      controller.updateNotifications("u1", { product_updates: "yes" }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});

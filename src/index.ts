@@ -64,7 +64,13 @@ const app: Application = express();
 const isProduction = process.env.NODE_ENV === "production";
 
 app.use(helmet());
-app.use(bodyParser.json());
+app.use(
+  bodyParser.json({
+    verify: (req, _res, buf) => {
+      (req as any).rawBody = buf.toString("utf8");
+    },
+  }),
+);
 app.use(morgan("combined", { stream: morganStream }));
 app.use(cors(corsOptions));
 

@@ -11,7 +11,11 @@ const validateJwt = (req: Request, res: Response, next: NextFunction): void => {
     if (jwt) {
       getAuth()
         .verifyIdToken(jwt)
-        .then((decodedToken) => { (req as any).uid = decodedToken.uid; next(); })
+        .then((decodedToken) => {
+          (req as any).uid = decodedToken.uid;
+          (req as any).claims = decodedToken;
+          next();
+        })
         .catch((e) => {
           console.error(e);
           handleHttp(res, "INVALID_SESSION", e, 403);

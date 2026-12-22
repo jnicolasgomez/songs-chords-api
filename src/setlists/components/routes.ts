@@ -8,6 +8,7 @@ import { success } from "../../network/response.ts";
 import { SetlistSchema } from "../types/types.ts";
 import controller from "./index.ts";
 import usersController from "../../users/components/index.ts";
+import emailService from "../../email/index.ts";
 
 /**
  * @swagger
@@ -455,9 +456,28 @@ router.post("/setlists/:id/collaborators", requireAuth, writeLimiter, async (req
     return next(Object.assign(new Error("email is required"), { status: 400 }));
   }
   try {
+    const callerUid = getUid(req);
     const { uid } = await usersController.lookupByEmail(email);
-    const result = await controller.shareSetlist(req.params.id, uid, getUid(req));
+    const result = await controller.shareSetlist(req.params.id, uid, callerUid);
     success(req, res, result, 200);
+
+    void Promise.all([
+      usersController.getByUid(callerUid).catch(() => null),
+      controller.setlistById(req.params.id, callerUid).catch(() => []),
+    ]).then(([actor, setlists]) => {
+      const actorName = actor?.displayName || actor?.email || "Bandmate";
+      const setlistTitle = setlists[0]?.title || "Setlist";
+      return emailService.notifyActivity(
+        uid,
+        {
+          kind: "setlist_shared",
+          actorName,
+          setlistId: req.params.id,
+          setlistTitle,
+        },
+        callerUid,
+      );
+    });
   } catch (err) {
     next(err);
   }

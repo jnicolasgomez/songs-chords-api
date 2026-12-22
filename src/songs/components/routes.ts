@@ -9,6 +9,7 @@ import { SongSchema, SongNoteCreateSchema, SongNotePatchSchema } from "../types/
 import controller from "./index.ts";
 import notesController from "./notesIndex.ts";
 import usersController from "../../users/components/index.ts";
+import emailService from "../../email/index.ts";
 
 /**
  * @swagger
@@ -397,9 +398,28 @@ router.post("/songs/:id/collaborators", requireAuth, writeLimiter, async (req: R
     return next(Object.assign(new Error("email is required"), { status: 400 }));
   }
   try {
+    const callerUid = getUid(req);
     const { uid } = await usersController.lookupByEmail(email);
-    const result = await controller.shareSong(req.params.id, uid, getUid(req));
+    const result = await controller.shareSong(req.params.id, uid, callerUid);
     success(req, res, result, 200);
+
+    void Promise.all([
+      usersController.getByUid(callerUid).catch(() => null),
+      controller.getSongsByIds([req.params.id]).catch(() => []),
+    ]).then(([actor, songs]) => {
+      const actorName = actor?.displayName || actor?.email || "Bandmate";
+      const songTitle = songs[0]?.title || "Untitled";
+      return emailService.notifyActivity(
+        uid,
+        {
+          kind: "song_shared",
+          actorName,
+          songId: req.params.id,
+          songTitle,
+        },
+        callerUid,
+      );
+    });
   } catch (err) {
     next(err);
   }
