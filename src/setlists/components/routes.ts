@@ -9,6 +9,7 @@ import { SetlistSchema } from "../types/types.ts";
 import controller from "./index.ts";
 import usersController from "../../users/components/index.ts";
 import emailService from "../../email/index.ts";
+import { notifyShared } from "../../email/notifyShared.ts";
 
 /**
  * @swagger
@@ -109,10 +110,21 @@ const authForScopedQueries = (req: Request, res: Response, next: NextFunction): 
  *               $ref: '#/components/schemas/Error'
  */
 router.post("/setlists", requireAuth, writeLimiter, validate(SetlistSchema), (req: Request, res: Response, next: NextFunction) => {
+  const callerUid = getUid(req);
+  let addedUids: string[] = [];
   controller
-    .upsertSetlist(req.body, getUid(req))
+    .upsertSetlist(req.body, callerUid, (uids) => {
+      addedUids = uids;
+    })
     .then((item) => {
       success(req, res, item, 201);
+      if (addedUids.length > 0) {
+        void notifyShared(callerUid, addedUids, {
+          kind: "setlist_shared",
+          setlistId: item.id,
+          setlistTitle: req.body.title || "Setlist",
+        });
+      }
     })
     .catch(next);
 });

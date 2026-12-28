@@ -10,6 +10,7 @@ import controller from "./index.ts";
 import notesController from "./notesIndex.ts";
 import usersController from "../../users/components/index.ts";
 import emailService from "../../email/index.ts";
+import { notifyShared } from "../../email/notifyShared.ts";
 
 /**
  * @swagger
@@ -55,10 +56,21 @@ type SongRequest = Request & {
  *               $ref: '#/components/schemas/Error'
  */
 router.post("/songs", requireAuth, writeLimiter, validate(SongSchema), (req: Request, res: Response, next: NextFunction) => {
+  const callerUid = getUid(req);
+  let addedUids: string[] = [];
   controller
-    .upsertSong(req.body, getUid(req))
+    .upsertSong(req.body, callerUid, (uids) => {
+      addedUids = uids;
+    })
     .then((item) => {
       success(req, res, item, 201);
+      if (addedUids.length > 0) {
+        void notifyShared(callerUid, addedUids, {
+          kind: "song_shared",
+          songId: item.id,
+          songTitle: req.body.title || "Untitled",
+        });
+      }
     })
     .catch(next);
 });
