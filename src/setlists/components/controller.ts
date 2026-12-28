@@ -3,6 +3,7 @@ import type { Store } from "../../songs/types/types.ts";
 import type { Setlist, SetlistItem, SetlistPreview } from "../types/types.ts";
 import { assertCanEdit, assertOwner, canEdit } from "../../middleware/authz.ts";
 import type { Band } from "../../bands/types/types.ts";
+import { addedCollaborators } from "../../utils/sharing.ts";
 
 function songIdsFromItems(items: SetlistItem[]): string[] {
   return items
@@ -97,7 +98,11 @@ export default function (injectedStore?: Store<Setlist>, injectedBandsStore?: St
     return setlists.reverse();
   }
 
-  async function upsertSetlist(body: any, uid: string): Promise<{id: string}> {
+  async function upsertSetlist(
+    body: any,
+    uid: string,
+    onShared?: (addedUids: string[]) => void,
+  ): Promise<{id: string}> {
     const incoming: any = { ...body };
     if (Array.isArray(incoming.items)) {
       incoming.songs = songIdsFromItems(incoming.items as SetlistItem[]);
@@ -128,6 +133,8 @@ export default function (injectedStore?: Store<Setlist>, injectedBandsStore?: St
     incoming.createdAt = existing?.createdAt ?? now;
     incoming.updatedAt = now;
     const result = await selectedStore.upsert(SETLISTS_TABLE, incoming);
+    const added = addedCollaborators(existing?.shared_with, incoming.shared_with, incoming.user_uid);
+    if (added.length > 0) onShared?.(added);
     return result;
   }
 

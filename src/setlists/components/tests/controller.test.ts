@@ -658,3 +658,36 @@ describe("setlistPreview", () => {
     await expect(controller.setlistPreview("nope")).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("upsertSetlist collaborator notifications", () => {
+  async function save(seed: Setlist[], body: Partial<Setlist>, uid: string) {
+    const onShared = jest.fn();
+    const controller = controllerFactory(makeMockStore(seed));
+    await controller.upsertSetlist({ ...baseSetlist, ...body }, uid, onShared);
+    return onShared;
+  }
+
+  test("reports only newly added collaborators", async () => {
+    const onShared = await save(
+      [{ ...baseSetlist, shared_with: [OTHER] }],
+      { shared_with: [OTHER, "u3", "u3", OWNER] },
+      OWNER,
+    );
+    expect(onShared).toHaveBeenCalledWith(["u3"]);
+  });
+
+  test("stays quiet when re-saving or removing collaborators", async () => {
+    const seed = [{ ...baseSetlist, shared_with: [OTHER] }];
+    expect(await save(seed, { shared_with: [OTHER] }, OWNER)).not.toHaveBeenCalled();
+    expect(await save(seed, { shared_with: [] }, OWNER)).not.toHaveBeenCalled();
+  });
+
+  test("ignores shared_with sent by a non-owner", async () => {
+    const onShared = await save(
+      [{ ...baseSetlist, shared_with: [OTHER] }],
+      { shared_with: [OTHER, "u3"] },
+      OTHER,
+    );
+    expect(onShared).not.toHaveBeenCalled();
+  });
+});

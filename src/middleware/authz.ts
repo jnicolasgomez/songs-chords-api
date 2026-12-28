@@ -36,3 +36,13 @@ export function assertOwner(resource: OwnedResource | null | undefined, uid: str
     throw Object.assign(new Error("FORBIDDEN"), { status: 403 });
   }
 }
+
+export function isAdmin(req: Request): boolean {
+  return Boolean((req as any).claims?.admin === true);
+}
+
+export function assertAdmin(req: Request): void {
+  if (!isAdmin(req)) {
+    throw Object.assign(new Error("FORBIDDEN"), { status: 403 });
+  }
+}

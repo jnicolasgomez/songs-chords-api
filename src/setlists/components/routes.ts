@@ -8,6 +8,8 @@ import { success } from "../../network/response.ts";
 import { SetlistSchema } from "../types/types.ts";
 import controller from "./index.ts";
 import usersController from "../../users/components/index.ts";
+import emailService from "../../email/index.ts";
+import { notifyShared } from "../../email/notifyShared.ts";
 
 /**
  * @swagger
@@ -108,10 +110,21 @@ const authForScopedQueries = (req: Request, res: Response, next: NextFunction): 
  *               $ref: '#/components/schemas/Error'
  */
 router.post("/setlists", requireAuth, writeLimiter, validate(SetlistSchema), (req: Request, res: Response, next: NextFunction) => {
+  const callerUid = getUid(req);
+  let addedUids: string[] = [];
   controller
-    .upsertSetlist(req.body, getUid(req))
+    .upsertSetlist(req.body, callerUid, (uids) => {
+      addedUids = uids;
+    })
     .then((item) => {
       success(req, res, item, 201);
+      if (addedUids.length > 0) {
+        void notifyShared(callerUid, addedUids, {
+          kind: "setlist_shared",
+          setlistId: item.id,
+          setlistTitle: req.body.title || "Setlist",
+        });
+      }
     })
     .catch(next);
 });
@@ -455,9 +468,28 @@ router.post("/setlists/:id/collaborators", requireAuth, writeLimiter, async (req
     return next(Object.assign(new Error("email is required"), { status: 400 }));
   }
   try {
+    const callerUid = getUid(req);
     const { uid } = await usersController.lookupByEmail(email);
-    const result = await controller.shareSetlist(req.params.id, uid, getUid(req));
+    const result = await controller.shareSetlist(req.params.id, uid, callerUid);
     success(req, res, result, 200);
+
+    void Promise.all([
+      usersController.getByUid(callerUid).catch(() => null),
+      controller.setlistById(req.params.id, callerUid).catch(() => []),
+    ]).then(([actor, setlists]) => {
+      const actorName = actor?.displayName || actor?.email || "Bandmate";
+      const setlistTitle = setlists[0]?.title || "Setlist";
+      return emailService.notifyActivity(
+        uid,
+        {
+          kind: "setlist_shared",
+          actorName,
+          setlistId: req.params.id,
+          setlistTitle,
+        },
+        callerUid,
+      );
+    });
   } catch (err) {
     next(err);
   }

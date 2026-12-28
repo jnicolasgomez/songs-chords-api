@@ -2,6 +2,12 @@ import { Router } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { requireAuth } from "../../middleware/session.ts";
 import { getUid } from "../../middleware/authz.ts";
+import { writeLimiter } from "../../middleware/rateLimit.ts";
+import { validate } from "../../middleware/validate.ts";
+import {
+  OnboardingRequestSchema,
+  UpdateNotificationsSchema,
+} from "../../email/types.ts";
 import { success } from "../../network/response.ts";
 import controller from "./index.ts";
 
@@ -311,6 +317,150 @@ router.post(
       controller
         .recordPractice(req.params.uid, req.body?.date)
         .then((p) => success(req, res, p, 200))
+        .catch(next);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/users/{uid}/onboarding:
+ *   post:
+ *     summary: Record user locale/consent and trigger idempotent welcome email
+ *     tags: [Users]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: uid
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               locale:
+ *                 type: string
+ *                 enum: [en, es]
+ *               productUpdatesOptIn:
+ *                 type: boolean
+ *     responses:
+ *       200:
+ *         description: Onboarding state saved
+ *       403:
+ *         description: Caller is not the target user
+ */
+router.post(
+  "/users/:uid/onboarding",
+  requireAuth,
+  writeLimiter,
+  validate(OnboardingRequestSchema),
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (getUid(req) !== req.params.uid) {
+        return next(Object.assign(new Error("FORBIDDEN"), { status: 403 }));
+      }
+      controller
+        .onboard(req.params.uid, req.body ?? {})
+        .then((result) => success(req, res, result, 200))
+        .catch(next);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/users/{uid}/notifications:
+ *   get:
+ *     summary: Get the authenticated user's email notification preferences
+ *     tags: [Users]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: uid
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Notification preferences retrieved
+ *       403:
+ *         description: Caller is not the target user
+ */
+router.get(
+  "/users/:uid/notifications",
+  requireAuth,
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (getUid(req) !== req.params.uid) {
+        return next(Object.assign(new Error("FORBIDDEN"), { status: 403 }));
+      }
+      controller
+        .getNotifications(req.params.uid)
+        .then((prefs) => success(req, res, prefs, 200))
+        .catch(next);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/users/{uid}/notifications:
+ *   put:
+ *     summary: Update the authenticated user's email notification preferences
+ *     tags: [Users]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: uid
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               locale:
+ *                 type: string
+ *                 enum: [en, es]
+ *               product_updates:
+ *                 type: boolean
+ *               activity:
+ *                 type: boolean
+ *     responses:
+ *       200:
+ *         description: Notification preferences updated
+ *       403:
+ *         description: Caller is not the target user
+ */
+router.put(
+  "/users/:uid/notifications",
+  requireAuth,
+  writeLimiter,
+  validate(UpdateNotificationsSchema),
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (getUid(req) !== req.params.uid) {
+        return next(Object.assign(new Error("FORBIDDEN"), { status: 403 }));
+      }
+      controller
+        .updateNotifications(req.params.uid, req.body ?? {})
+        .then((prefs) => success(req, res, prefs, 200))
         .catch(next);
     } catch (err) {
       next(err);

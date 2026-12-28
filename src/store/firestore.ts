@@ -258,3 +258,40 @@ export function collection(collectionName: string): CollectionReference<Document
 export async function sharedWithUser(collection: string, userId: string): Promise<Song[]> {
   return query(collection, [["shared_with", "array-contains", userId]]);
 }
+
+/**
+ * Atomically sets `field` to `value` on `collectionName/id` inside a Firestore
+ * transaction if and only if the field is currently unset/falsy.
+ * Returns `true` when this caller claimed the field, `false` if already set.
+ */
+export async function claimFieldIfUnset(
+  collectionName: string,
+  id: string,
+  field: string,
+  value: number,
+): Promise<boolean> {
+  await connect();
+  if (!db) throw new Error("Not connected to Firestore");
+  const docRef = db.collection(collectionName).doc(id);
+  const claimed = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    if (snap.exists && snap.data()?.[field]) {
+      return false;
+    }
+    tx.set(
+      docRef,
+      {
+        id,
+        uid: id,
+        [field]: value,
+        updated_at: value,
+      },
+      { merge: true },
+    );
+    return true;
+  });
+  if (claimed) {
+    cache.invalidate(collectionName);
+  }
+  return claimed;
+}

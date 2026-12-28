@@ -1,18 +1,20 @@
 import { getAuth } from "firebase-admin/auth";
 import * as firestore from "../../store/firestore.ts";
 import type { Store } from "../../songs/types/types.ts";
+import {
+  EMAIL_LOCALES,
+  getEffectiveNotifications,
+  normalizeLocale,
+  type EmailLocale,
+  type EmailSuppressionReason,
+  type NotificationConsent,
+  type NotificationPreferences,
+} from "../../email/types.ts";
+
+import { BAND_ROLES, type BandRole } from "../types.ts";
+export { BAND_ROLES, type BandRole };
 
 const USERS_TABLE = process.env.USERS_TABLE_NAME || "users";
-
-export const BAND_ROLES = [
-  "singer",
-  "guitarist",
-  "bassist",
-  "drummer",
-  "keyboardist",
-  "other",
-] as const;
-export type BandRole = (typeof BAND_ROLES)[number];
 
 export interface UserProfile {
   id?: string;
@@ -22,6 +24,11 @@ export interface UserProfile {
   currentStreak?: number; // streak as of lastPracticedDate
   longestStreak?: number; // best streak ever reached
   lastPracticedDate?: string; // "YYYY-MM-DD" (client local date)
+  locale?: EmailLocale;
+  notifications?: NotificationPreferences;
+  consent?: NotificationConsent;
+  welcomeEmailSentAt?: number;
+  emailSuppressed?: EmailSuppressionReason;
 }
 
 export interface UserInfo {
@@ -66,7 +73,14 @@ export function nextStreak(
   return { currentStreak: current, longestStreak: longest, lastPracticedDate: today };
 }
 
-export default function (selectedStore?: Store<UserProfile>) {
+export interface WelcomeEmailSender {
+  maybeSendWelcomeEmail(uid: string, localeHint?: EmailLocale): Promise<boolean>;
+}
+
+export default function (
+  selectedStore?: Store<UserProfile>,
+  welcomeSender?: WelcomeEmailSender,
+) {
   const injectedStore: Store<UserProfile> =
     selectedStore || (firestore as unknown as Store<UserProfile>);
 
@@ -149,5 +163,154 @@ export default function (selectedStore?: Store<UserProfile>) {
     return { ...streak };
   }
 
-  return { lookupByEmail, getByUid, getProfile, updateProfile, getPractice, recordPractice };
+  async function onboard(
+    uid: string,
+    body: { locale?: unknown; productUpdatesOptIn?: unknown } = {},
+  ): Promise<{
+    welcomeSent: boolean;
+    locale: EmailLocale;
+    notifications: NotificationPreferences;
+  }> {
+    if (
+      body.locale !== undefined &&
+      (typeof body.locale !== "string" ||
+        !(EMAIL_LOCALES as readonly string[]).includes(body.locale))
+    ) {
+      throw Object.assign(new Error("locale must be 'en' or 'es'"), { status: 400 });
+    }
+    if (
+      body.productUpdatesOptIn !== undefined &&
+      typeof body.productUpdatesOptIn !== "boolean"
+    ) {
+      throw Object.assign(new Error("productUpdatesOptIn must be a boolean"), {
+        status: 400,
+      });
+    }
+
+    const profile = (await injectedStore.get(USERS_TABLE, uid)) as UserProfile | null;
+    const locale = normalizeLocale(body.locale, profile?.locale ?? "es");
+    const currentPrefs = getEffectiveNotifications(profile?.notifications);
+    const now = Date.now();
+
+    let notifications = currentPrefs;
+    let consent = profile?.consent;
+
+    if (typeof body.productUpdatesOptIn === "boolean") {
+      notifications = {
+        ...currentPrefs,
+        product_updates: body.productUpdatesOptIn,
+      };
+      consent = {
+        ...(profile?.consent ?? {}),
+        product_updates_at: now,
+        source: "signup",
+      };
+    }
+
+    await injectedStore.upsert(USERS_TABLE, {
+      id: uid,
+      uid,
+      roles: profile?.roles ?? [],
+      locale,
+      notifications,
+      ...(consent ? { consent } : {}),
+      updated_at: now,
+    });
+
+    const welcomeSent = welcomeSender
+      ? await welcomeSender.maybeSendWelcomeEmail(uid, locale)
+      : false;
+
+    return { welcomeSent, locale, notifications };
+  }
+
+  async function getNotifications(uid: string): Promise<{
+    locale: EmailLocale;
+    notifications: NotificationPreferences;
+    emailSuppressed: EmailSuppressionReason | null;
+  }> {
+    const profile = (await injectedStore.get(USERS_TABLE, uid)) as UserProfile | null;
+    return {
+      locale: normalizeLocale(profile?.locale, "es"),
+      notifications: getEffectiveNotifications(profile?.notifications),
+      emailSuppressed: profile?.emailSuppressed ?? null,
+    };
+  }
+
+  async function updateNotifications(
+    uid: string,
+    body: {
+      locale?: unknown;
+      product_updates?: unknown;
+      activity?: unknown;
+    } = {},
+  ): Promise<{
+    locale: EmailLocale;
+    notifications: NotificationPreferences;
+  }> {
+    if (
+      body.locale !== undefined &&
+      (typeof body.locale !== "string" ||
+        !(EMAIL_LOCALES as readonly string[]).includes(body.locale))
+    ) {
+      throw Object.assign(new Error("locale must be 'en' or 'es'"), { status: 400 });
+    }
+    if (
+      body.product_updates !== undefined &&
+      typeof body.product_updates !== "boolean"
+    ) {
+      throw Object.assign(new Error("product_updates must be a boolean"), {
+        status: 400,
+      });
+    }
+    if (body.activity !== undefined && typeof body.activity !== "boolean") {
+      throw Object.assign(new Error("activity must be a boolean"), { status: 400 });
+    }
+
+    const profile = (await injectedStore.get(USERS_TABLE, uid)) as UserProfile | null;
+    const current = getEffectiveNotifications(profile?.notifications);
+    const locale = normalizeLocale(body.locale, profile?.locale ?? "es");
+    const notifications: NotificationPreferences = {
+      product_updates:
+        typeof body.product_updates === "boolean"
+          ? body.product_updates
+          : current.product_updates,
+      activity:
+        typeof body.activity === "boolean" ? body.activity : current.activity,
+    };
+
+    const now = Date.now();
+    const consent =
+      typeof body.product_updates === "boolean"
+        ? {
+            ...(profile?.consent ?? {}),
+            product_updates_at: now,
+            source: "settings" as const,
+          }
+        : profile?.consent;
+
+    await injectedStore.upsert(USERS_TABLE, {
+      id: uid,
+      uid,
+      roles: profile?.roles ?? [],
+      locale,
+      notifications,
+      ...(consent ? { consent } : {}),
+      updated_at: now,
+    });
+
+    return { locale, notifications };
+  }
+
+  return {
+    lookupByEmail,
+    getByUid,
+    getProfile,
+    updateProfile,
+    getPractice,
+    recordPractice,
+    onboard,
+    getNotifications,
+    updateNotifications,
+  };
 }

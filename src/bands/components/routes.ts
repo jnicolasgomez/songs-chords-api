@@ -1,11 +1,13 @@
 import { Router } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { conditionalAuth, requireAuth } from "../../middleware/session.ts";
-import { getUid } from "../../middleware/authz.ts";
+import { getOptionalUid, getUid } from "../../middleware/authz.ts";
 import { validate } from "../../middleware/validate.ts";
 import { success } from "../../network/response.ts";
 import { CreateBandRequestSchema } from "../types/types.ts";
 import controller from "./index.ts";
+import usersController from "../../users/components/index.ts";
+import emailService from "../../email/index.ts";
 
 /**
  * @swagger
@@ -202,9 +204,27 @@ router.post("/bands/:id/members", conditionalAuth, (req: Request, res: Response,
   if (!userId) {
     return next(Object.assign(new Error("userId is required"), { status: 400 }));
   }
+  const callerUid = getOptionalUid(req);
   controller
     .addMember(req.params.id, userId)
-    .then((item) => success(req, res, item, 200))
+    .then((item) => {
+      success(req, res, item, 200);
+      const actorPromise = callerUid
+        ? usersController.getByUid(callerUid).catch(() => null)
+        : Promise.resolve(null);
+      void actorPromise.then((actor) =>
+        emailService.notifyActivity(
+          userId,
+          {
+            kind: "band_added",
+            bandId: item.id || req.params.id,
+            bandName: item.name,
+            actorName: actor?.displayName || actor?.email,
+          },
+          callerUid,
+        ),
+      );
+    })
     .catch(next);
 });
 

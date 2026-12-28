@@ -3,6 +3,7 @@ import type { Song, SongNote, Store } from "../types/types.ts";
 import artistsController from "../../artists/components/index.ts";
 import setlistsController from "../../setlists/components/index.ts";
 import { assertCanEdit, assertOwner } from "../../middleware/authz.ts";
+import { addedCollaborators } from "../../utils/sharing.ts";
 
 
 const SONGS_TABLE = process.env.SONGS_TABLE_NAME || "songs";
@@ -74,15 +75,21 @@ export default function (selectedStore?: Store<Song>, selectedNotesStore?: Store
     return injectedStore.query(SONGS_TABLE, [["band_id", "==", bandId]]);
   }
 
-  async function upsertSong(body: any, uid: string): Promise<{ id: string }> {
+  async function upsertSong(
+    body: any,
+    uid: string,
+    onShared?: (addedUids: string[]) => void,
+  ): Promise<{ id: string }> {
     const incoming: any = { ...body };
     const now = new Date().toISOString();
     let existingCreatedAt: string | undefined;
+    let previousSharedWith: string[] | undefined;
     if (incoming.id) {
       const existing = await injectedStore.get(SONGS_TABLE, incoming.id);
       if (existing) {
         assertCanEdit(existing, uid);
         existingCreatedAt = existing.createdAt;
+        previousSharedWith = existing.shared_with;
         incoming.user_uid = existing.user_uid;
         const isOwner = existing.user_uid === uid;
         if (isOwner && Array.isArray(incoming.shared_with)) {
@@ -107,6 +114,8 @@ export default function (selectedStore?: Store<Song>, selectedNotesStore?: Store
     if (incoming.artist) {
       await artistsController.upsertArtist(incoming.artist);
     }
+    const added = addedCollaborators(previousSharedWith, incoming.shared_with, incoming.user_uid);
+    if (added.length > 0) onShared?.(added);
     return result;
   }
 
