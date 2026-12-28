@@ -69,7 +69,7 @@ export function createEmailService(deps: EmailServiceDeps) {
   const apiBaseUrl = (
     cfg.apiBaseUrl ||
     process.env.API_PUBLIC_URL ||
-    "https://vertigox.ue.r.appspot.com"
+    "https://api.bandmatemusic.com"
   ).replace(/\/$/, "");
   const usersTable = cfg.usersTable || process.env.USERS_TABLE_NAME || "users";
   const campaignsTable =
